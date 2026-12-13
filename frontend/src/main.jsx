@@ -2,67 +2,42 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, apiUrl } from './api.js';
 import { routes, routeFromPath, normalizeUpload, recipeCoverage, makeDraft, changeSource, changeIngredient, ingredientComparison } from './helpers.mjs';
-import photos from './photos.json';
+import { Showcase, Mark, Arrow, dishes } from './Showcase.jsx';
 import './styles.css';
+import './showcase.css';
 
 function Leaf({ className = '' }) {
   return <svg className={className} viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M8 26C7 11 21 6 33 8c1 16-7 25-20 22M10 31l17-17" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>;
 }
 function Link({ to, navigate, children, className = '', ...props }) {
-  return <a href={to} className={className} onClick={event => {
+  return <a href={standalone?'#'+to:to} className={className} onClick={event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault(); navigate(to);
   }} {...props}>{children}</a>;
 }
+const standalone = location.protocol === 'file:';
+const currentPath = () => routeFromPath(standalone ? location.hash.slice(1) || '/' : location.pathname);
 function Header({ page, navigate }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [page]);
-  return <header className={`site-header ${page === '/' ? 'on-dark' : ''}`}>
-    <Link to="/" navigate={navigate} className="wordmark" aria-label="EcoSwap home"><Leaf />Eco<span>Swap</span><span className="wordmark-dot">.</span></Link>
-    <button className="menu-button" aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? 'Close' : 'Menu'}</button>
-    <nav id="main-navigation" className={open ? 'navigation open' : 'navigation'} aria-label="Main navigation">
-      {Object.entries(routes).map(([path, label]) => <Link key={path} to={path} navigate={navigate} aria-current={page === path ? 'page' : undefined}>{label}</Link>)}
+  const [scrolled,setScrolled] = useState(false);
+  useEffect(()=>{
+    const check = ()=>setScrolled(window.scrollY>25);
+    check();
+    window.addEventListener('scroll',check,{passive:true});
+    return ()=>window.removeEventListener('scroll',check);
+  },[]);
+  const go = path => {setOpen(false); navigate(path)};
+  return <header className={'mast '+(page==='/'?'floating ':'')+(scrolled||open?'solid':'')} onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}>
+    <Link to="/" navigate={go} className="brand" aria-label="EcoSwap home"><Mark/>EcoSwap</Link>
+    <nav id="main-navigation" className={open?'links expanded':'links'} aria-label="Main navigation">
+      {['/', '/how-it-works', '/research'].map(path => <Link key={path} to={path} navigate={go} aria-current={page === path ? 'page' : undefined}>{routes[path]}</Link>)}
     </nav>
+    <Link to="/studio" navigate={go} className="open-studio" aria-current={page==='/studio'?'page':undefined}>Swap Studio <Arrow angle={-45}/></Link>
+    <button className="hamburger" aria-label={open?'Close menu':'Open menu'} aria-expanded={open} aria-controls="main-navigation" onClick={()=>setOpen(!open)}><i/><i/></button>
   </header>;
 }
-const photoUrl = (photo, width) => import.meta.env.DEV ? `${photo.image}?auto=format&fit=crop&fm=webp&w=${width}&q=80` : `/photos/${photo.id}-${width}.webp`;
-function Home({ navigate }) {
-  const [active, setActive] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [hidden, setHidden] = useState(document.hidden);
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const change = () => setReduced(media.matches);
-    const visibility = () => setHidden(document.hidden);
-    media.addEventListener('change', change); document.addEventListener('visibilitychange', visibility);
-    return () => { media.removeEventListener('change', change); document.removeEventListener('visibilitychange', visibility); };
-  }, []);
-  useEffect(() => {
-    if (paused || reduced || hidden) return;
-    const timer = setInterval(() => setActive(index => (index + 1) % photos.length), 6000);
-    return () => clearInterval(timer);
-  }, [paused, reduced, hidden, active]);
-  return <main id="main" className={`home ${paused || reduced ? 'paused' : ''}`}>
-    <div className="hero-photographs" aria-hidden="true">{photos.map((photo, index) => <picture key={photo.id} className={`hero-photo ${index === active ? 'active' : ''}`}><source media="(max-width: 700px)" srcSet={photoUrl(photo, 900)} /><img src={photoUrl(photo, 1920)} alt="" style={{ objectPosition: photo.position }} fetchPriority={index === 0 ? 'high' : 'low'} /></picture>)}</div>
-    <div className="hero-shade" />
-    <div className="hero-content">
-      <p className="eyebrow"><span className="short-rule" /> A little thought for every ingredient</p>
-      <h1>Good food.<br />A <em>lighter</em><br className="desktop-break" /> footprint.</h1>
-      <p className="hero-description">The dishes you love. A fresh way to make them.<br className="wide-break" /> Explore ingredient swaps with a smaller carbon footprint.</p>
-      <div className="hero-actions"><Link to="/studio" navigate={navigate} className="button cream">Get Started</Link><Link to="/how-it-works" navigate={navigate} className="button glass">Know More</Link></div>
-    </div>
-    <div className="hero-bottom">
-      <p className="hero-footnote"><Leaf /> Thoughtful swaps. Transparent estimates.</p>
-      <div className="slideshow"><div className="photo-caption"><span>On the table</span><p>{photos[active].title}</p></div><div className="slide-controls" role="group" aria-label="Dish photographs">
-        {photos.map((photo, index) => <button key={photo.id} className={`slide-dot ${index === active ? 'selected' : ''}`} aria-label={`Show ${photo.title}`} aria-pressed={index === active} onClick={() => { setActive(index); setPaused(true); }} />)}
-        {!reduced && <button className="pause-button" aria-label={paused ? 'Play slideshow' : 'Pause slideshow'} onClick={() => setPaused(!paused)}>{paused ? 'Play' : 'Pause'}</button>}
-      </div></div>
-    </div>
-  </main>;
-}
-function Footer({ navigate }) {
-  return <footer className="footer"><Link to="/" navigate={navigate} className="wordmark"><Leaf />Eco<span>Swap</span>.</Link><p>A computational gastronomy research project.<br />Carbon estimates, not a guarantee of taste or nutrition.</p><Link to="/how-it-works" navigate={navigate}>Sources & photo credits</Link></footer>;
+function Footer({navigate}) {
+  return <footer className="footer"><Link to="/" navigate={navigate} className="brand"><Mark/>EcoSwap</Link><p>Computational gastronomy · IIIT Delhi</p><Link to="/how-it-works" navigate={navigate}>Methods & sources</Link></footer>
 }
 function PageIntro({ eyebrow, title, children }) {
   return <div className="page-intro"><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{children}</p></div>;
@@ -79,8 +54,39 @@ function saveJson(value, name) {
 }
 const format = (value, digits = 3) => Number(value).toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
+function Count({value, digits=1}){
+  const ref=useRef(null);
+  useEffect(()=>{
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const start=performance.now();
+    let frame;
+    function tick(now){
+      const t=Math.min(1, Math.max(0,(now-start)/950));
+      ref.current.textContent=format(value*(1-(1-t)**4),digits);
+      if(t<1) frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(frame);
+  },[value,digits]);
+  return <span ref={ref}>{format(value,digits)}</span>
+}
+function Preview({draft, coverage, catalogue}){
+  const featured=dishes.find(d=>d.id===draft.recipe.id);
+  const rows=coverage.matched.map(row=>({...row, amount:row.grams*catalogue.ingredients[row.id].factor/1000})).sort((a,b)=>b.amount-a.amount);
+  const total=rows.reduce((n,r)=>n+r.amount,0);
+  return <div className="preview" key={draft.recipe.id}>
+    <div className="dish-preview">{featured?<img src={featured.image} alt=""/>:<Mark/>}
+    <div className="preview-text"><div className="kicker"><i/>Original recipe</div><h2>{draft.recipe.name}</h2>
+    <p>{draft.recipe.servings} servings · {draft.recipe.ingredients.length} ingredients</p></div>
+    </div>
+    {rows.length>0&&<><h3>Estimated footprint <span>{format(total)} kg CO₂e</span></h3>
+    {coverage.unsupported.length>0 && <p>{coverage.label}</p>}
+    {rows.slice(0,5).map(row=><div className="meter" key={row.id}>{catalogue.ingredients[row.id].name}<strong>{format(row.amount)} kg</strong><i><b style={{transform:'scaleX('+(total?row.amount/total:0)+')'}}/></i></div>)}
+    <button type="submit" form="recipe-controls" className="button green">Explore replacements <Arrow angle={-45}/></button></>}
+  </div>
+}
 function Studio({ catalogue, saved, onSave }) {
-  const [draft, setDraft] = useState(() => saved?.draft || makeDraft(catalogue.recipes[0]));
+  const [draft, setDraft] = useState(() => saved?.draft || makeDraft(catalogue.recipes.find(r=>r.id===saved?.preset) || catalogue.recipes[0]));
   const [result, setResult] = useState(saved?.result || null);
   const [choice, setChoice] = useState(saved?.choice || 0);
   const [busy, setBusy] = useState(false);
@@ -90,7 +96,7 @@ function Studio({ catalogue, saved, onSave }) {
   useEffect(() => { onSave({ draft, result, choice }); }, [draft, result, choice, onSave]);
   useEffect(() => () => abort.current?.abort(), []);
   const source = draft.recipe.ingredients.find(row => row.id === draft.source);
-  const sourceInfo = catalogue.ingredients[draft.source];
+  const sourceInfo = Object.hasOwn(catalogue.ingredients,draft.source) ? catalogue.ingredients[draft.source] : null;
   const coverage = recipeCoverage(draft.recipe, catalogue.ingredients);
   const roles = sourceInfo ? [...new Set([source.role, ...sourceInfo.roles])] : [];
   const change = updated => { abort.current?.abort(); setBusy(false); setDraft(updated); setResult(null); setChoice(0); setError(''); };
@@ -101,7 +107,11 @@ function Studio({ catalogue, saved, onSave }) {
     try {
       const data = await api('options', { body: draft, signal: controller.signal });
       if (controller.signal.aborted) return;
-      setResult(data); setChoice(0); requestAnimationFrame(() => resultsHeading.current?.focus({ preventScroll: true }));
+      setResult(data); setChoice(0); requestAnimationFrame(() => {
+        const heading=resultsHeading.current;
+        heading?.focus({ preventScroll: true });
+        heading?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+      });
     } catch (caught) { if (!controller.signal.aborted && caught.name !== 'AbortError') setError(caught.name === 'TimeoutError' ? 'The recipe service took too long to respond. Please try again.' : caught.message); }
     finally { if (abort.current === controller) setBusy(false); }
   }
@@ -115,9 +125,9 @@ function Studio({ catalogue, saved, onSave }) {
   }
   const best = result?.options[choice];
   return <>
-    <PageIntro eyebrow="The swap studio" title={<>A small swap.<br /><em>A considered choice.</em></>}>Choose a dish, explore an alternative, and see what changes.</PageIntro>
+    <div className="studio-title"><h1>Swap <em>Studio</em></h1><p>Choose an ingredient and compare its alternatives.</p></div>
     <div className="studio-layout">
-      <form onSubmit={calculate} className="recipe-form">
+      <form id="recipe-controls" onSubmit={calculate} className="recipe-form">
         <fieldset disabled={busy}><legend>What’s on the menu?</legend>
           <label htmlFor="recipe">Your recipe</label><select id="recipe" value={catalogue.recipes.some(r => r.id === draft.recipe.id) ? draft.recipe.id : 'custom'} onChange={e => change(makeDraft(catalogue.recipes.find(r => r.id === e.target.value)))}>
             {!catalogue.recipes.some(r => r.id === draft.recipe.id) && <option value="custom">{draft.recipe.name} (imported)</option>}
@@ -145,12 +155,12 @@ function Studio({ catalogue, saved, onSave }) {
       </form>
       <section className="studio-results" aria-label="Replacement results" aria-busy={busy}>
         {error && <ErrorBox message={error} />}
-        {busy ? <Loading label="Considering your ingredients" /> : !best ? <div className="empty-result"><div className="empty-art"><img src={photoUrl(photos[0], 900)} alt="Pasta with pesto and sun-dried tomatoes" /><span className="round-seal"><Leaf /><span>Every ingredient<br />has a story.</span></span></div><p className="eyebrow">Start with something you love</p><h2>Your next favourite<br /><em>could start with a swap.</em></h2><p>Select a recipe and choose “Explore replacements” to compare real estimates from the EcoSwap engine.</p><p className="small-note">Research prototype · adaptations await taste testing</p></div> : <>
+        {busy ? <Loading label="Considering your ingredients" /> : !best ? <Preview draft={draft} coverage={coverage} catalogue={catalogue}/> : <>
           <div className="result-heading"><p className="eyebrow">Your recipe, reconsidered</p><h2 tabIndex="-1" ref={resultsHeading}>{result.recipe.name}</h2><p>{result.recipe.servings} servings · {result.recipe.ingredients.length} ingredients</p></div>
           {result.message && <p className="coverage-notice no-alternative" role="status"><strong>{result.message}</strong></p>}
           {result.coverage?.partial && <p className="coverage-notice" role="status"><strong>{result.coverage.label}</strong></p>}
           <label htmlFor="alternative">Recommended option first — explore alternatives</label><select id="alternative" value={choice} onChange={e => setChoice(Number(e.target.value))}>{result.options.map((option, index) => <option key={`${option.target}-${option.fraction}`} value={index}>{option.target_name} · {option.fraction * 100}% replacement · {option.recipe_reduction_pct.toFixed(1)}% reduction{result.coverage?.partial ? ` — ${result.coverage.label}` : ''}</option>)}</select>
-          <div className="impact-panel" aria-label={result.coverage?.label || 'Recipe carbon comparison'}><div className="impact-total"><span>Estimated {result.coverage?.partial ? 'matched-ingredient' : 'recipe'} reduction</span><strong>{best.recipe_reduction_pct.toFixed(1)}<small>%</small></strong><p>{format(best.saved_kg_co2e)} kg CO₂e saved</p></div><div className="impact-comparison"><div><span>Original</span><strong>{format(best.before)} <small>kg CO₂e</small></strong><div className="impact-track"><i style={{ width: '100%' }} /></div></div><div><span>Adapted</span><strong>{format(best.after)} <small>kg CO₂e</small></strong><div className="impact-track adapted"><i style={{ width: `${best.before ? best.after / best.before * 100 : 0}%` }} /></div></div><p>Per serving: {format(result.original.per_serving_kg_co2e)} → {format(best.footprint.per_serving_kg_co2e)} kg CO₂e</p>{result.coverage?.partial && <p className="impact-coverage">{result.coverage.label} Unsupported ingredients are excluded; their emissions are unknown, not zero.</p>}</div></div>
+          <div key={choice} className="impact-panel" aria-label={result.coverage?.label || 'Recipe carbon comparison'}><div className="impact-total"><span>Estimated {result.coverage?.partial ? 'matched-ingredient' : 'recipe'} reduction</span><strong><Count value={best.recipe_reduction_pct}/><small>%</small></strong><p>{format(best.saved_kg_co2e)} kg CO₂e saved</p></div><div className="impact-comparison"><div><span>Original</span><strong>{format(best.before)} <small>kg CO₂e</small></strong><div className="impact-track"><i style={{ width: '100%' }} /></div></div><div><span>Adapted</span><strong>{format(best.after)} <small>kg CO₂e</small></strong><div className="impact-track adapted"><i style={{ width: `${best.before ? best.after / best.before * 100 : 0}%` }} /></div></div><p>Per serving: {format(result.original.per_serving_kg_co2e)} → {format(best.footprint.per_serving_kg_co2e)} kg CO₂e</p>{result.coverage?.partial && <p className="impact-coverage">{result.coverage.label} Unsupported ingredients are excluded; their emissions are unknown, not zero.</p>}</div></div>
           <div className="swap-note"><Leaf /><p>{best.fraction ? best.note : 'Keeping the original is a valid choice. Your preferences or the available evidence may rule out a suitable swap.'}</p></div>
           <div className="section-heading"><h3>Your selected adaptation</h3><button className="text-button" onClick={() => saveJson(best.recipe, 'adapted-recipe.json')}>Download recipe</button></div>
           <div className="table-scroll"><table><caption className="sr-only">Original and adapted ingredient quantities in grams</caption><thead><tr><th>Ingredient</th><th>Original</th><th>Adapted</th></tr></thead><tbody>{ingredientComparison(result.recipe, best.recipe, catalogue.ingredients).map(row => <tr key={row.id} className={row.before !== row.after ? 'changed' : ''}><th scope="row">{row.name}<small>{row.state || 'Unsupported — preserved, excluded from carbon estimates'}</small></th><td>{format(row.before, 1)} g</td><td>{format(row.after, 1)} g</td></tr>)}</tbody></table></div>
@@ -166,12 +176,12 @@ function Studio({ catalogue, saved, onSave }) {
 
 function About({ navigate }) {
   return <>
-    <PageIntro eyebrow="Food, thoughtfully adapted" title={<>Keep the curiosity.<br /><em>Rethink an ingredient.</em></>}>EcoSwap explores a simple question: could changing part of a recipe reduce its estimated carbon footprint?</PageIntro>
-    <div className="about-feature"><img src={photoUrl(photos[1], 900)} alt={photos[1].alt} /><div><p className="eyebrow">A little context</p><h2>It starts with<br />what’s on your plate.</h2><p>Ingredients have different production footprints. EcoSwap combines mapped emissions data with evidence of substitutions people have used, then compares possible replacement amounts.</p><p>You choose the dish and how much change you’re comfortable with. The tool shows its estimates and the evidence behind each suggestion.</p><Link to="/studio" navigate={navigate} className="button green">Try the Swap Studio</Link></div></div>
+    <PageIntro eyebrow="How it works" title={<>Inside <em>EcoSwap.</em></>}>What happens to a recipe’s carbon footprint when you change just one ingredient?</PageIntro>
+    <div className="about-feature"><img src={dishes[1].image} alt="Illustration of chicken and chickpeas on rice" /><div><p className="eyebrow">A little context</p><h2>It starts with<br />what’s on your plate.</h2><p>Ingredients have different production footprints. EcoSwap combines mapped emissions data with evidence of substitutions people have used, then compares possible replacement amounts.</p><p>You choose the dish and how much change you’re comfortable with. The tool shows its estimates and the evidence behind each suggestion.</p><Link to="/studio" navigate={navigate} className="button green">Try the Swap Studio</Link></div></div>
     <section className="method-section"><div><p className="eyebrow">From recipe to possibility</p><h2>How a swap<br /><em>takes shape.</em></h2></div><div className="method-list"><article><h3>Choose your starting point</h3><p>Pick an example recipe or import your own ingredient list. Match quantities to the mapped food state: raw meat, cooked grains, and so on.</p></article><article><h3>Explore supported alternatives</h3><p>We look for substitutions observed in the GISMo training data, then filter by food family, cooking role, exclusions, and lower estimated emissions.</p></article><article><h3>Decide how much to change</h3><p>Compare 25%, 50%, 75%, or full replacement where the rules permit. A “keep original” option lets the system suggest no change.</p></article><article><h3>See the difference</h3><p>Compare carbon estimates, inspect the evidence, and download the adapted ingredient list. Cooking instructions and sensory equivalence still need kitchen testing.</p></article></div></section>
     <section className="sources-section"><p className="eyebrow">Open about our ingredients</p><h2>The data behind the dish.</h2><div className="source-grid"><article><h3>AGRIBALYSE</h3><p>French-average carbon factors mapped to specific food products and states.</p><a href="https://data.ademe.fr/datasets/agribalyse-31-synthese" target="_blank" rel="noreferrer">Explore the source</a></article><article><h3>GISMo</h3><p>Observed ingredient substitutions, used for training support and recipe context.</p><a href="https://github.com/facebookresearch/gismo" target="_blank" rel="noreferrer">Explore the source</a></article><article><h3>FlavorGraph</h3><p>Available flavour-compound profiles, with missing or sparse coverage made explicit.</p><a href="https://github.com/lamypark/FlavorGraph" target="_blank" rel="noreferrer">Explore the source</a></article></div></section>
     <aside className="honesty-note"><Leaf /><div><h3>A research tool, with room to learn.</h3><p>Lower carbon does not automatically mean identical taste, better nutrition, or suitability for an allergy. The mappings and cooking rules need expert review; the physical taste pilot has not yet been conducted. This project is for academic, noncommercial use.</p></div></aside>
-    <details className="photo-credits"><summary>Photography credits</summary><p>Real photographs from Unsplash, used under the <a href="https://unsplash.com/license">Unsplash licence</a>. Images illustrate dishes; they are not photographs of tested EcoSwap adaptations.</p><ul>{photos.map(photo => <li key={photo.id}><a href={photo.source} target="_blank" rel="noreferrer">{photo.title}</a> — {photo.photographer}</li>)}</ul></details>
+    <p className="small-note">AI-generated dish illustrations include decorative garnishes. Calculations use the listed recipe ingredients.</p>
   </>;
 }
 function DataTable({ rows }) {
@@ -182,25 +192,36 @@ function DataTable({ rows }) {
 function Research({ data }) {
   const { summary, weights, manifest, mapping } = data;
   return <>
-    <PageIntro eyebrow="Evidence, in the open" title={<>Behind every swap,<br /><em>a question worth testing.</em></>}>Explore what the model measures, where it falls short, and what still needs to be tested in the kitchen.</PageIntro>
+    <PageIntro eyebrow="Research" title={<>Testing the <em>model.</em></>}>Compare prediction accuracy and estimated emissions across the study recipes.</PageIntro>
+    <div className="metrics">{[[manifest.catalogue_ingredients,'Mapped ingredients'],[summary.audit.evaluated_test_records,'Test examples'],[24,'Recipe scenarios']].map(([n,label])=><div key={label}><strong><Count value={n} digits={0}/></strong>{label}</div>)}</div>
     <section className="research-section"><h2>Recovering observed substitutions</h2><p>{summary.audit.evaluated_test_records.toLocaleString()} mapped test examples from {summary.audit.original_gismo_test_records.toLocaleString()} original GISMo test records. Targets outside the permitted candidate set count as misses.</p><DataTable rows={summary.benchmark} /><p className="small-note">Feasible-target metrics only include cases whose answer is in the candidate set. Recovery of an observed substitute is not a sensory evaluation. The simple frequency baseline performs better on top-1 recovery.</p></section>
     <section className="research-section"><h2>Carbon estimates across the scenarios</h2><p>These authored examples illustrate the model’s behaviour. They are not a representative sample of recipes or measured real-world savings.</p><DataTable rows={summary.scenarios} /></section>
     <section className="research-section"><h2>How the model weighs evidence</h2><div className="weight-row">{Object.entries(weights).map(([key, value]) => <div key={key}><strong>{Math.round(value * 100)}%</strong><span>{key === 'support' ? 'Training support' : key === 'context' ? 'Recipe context' : 'Compound overlap'}</span></div>)}</div><p>These base weights are manually chosen so flavour-compound evidence influences recommendations when profiles are available. Compound weight is reduced for sparse profiles; missing terms are omitted and available weights are normalized. The optimizer trades estimated whole-recipe carbon reduction against a declared change penalty; it is not a prediction of flavour preservation.</p><details className="evidence"><summary>Ingredient mappings</summary><DataTable rows={mapping} /></details><details className="evidence"><summary>Source manifest & coverage</summary><pre>{JSON.stringify(manifest, null, 2)}</pre></details></section>
-    <section className="pilot-section"><div><p className="eyebrow">The next step is in the kitchen</p><h2>A taste pilot.<br /><em>Not a taste promise.</em></h2><p>The protocol is ready; the physical pilot is pending. Blind flavour-similarity and liking ratings should be collected separately.</p></div><div className="download-list"><a href={apiUrl('download/taste_pilot_protocol.md')}>Taste pilot protocol <span>MD</span></a><a href={apiUrl('download/taste_ratings_template.csv')}>Rating sheet <span>CSV</span></a><a href={apiUrl('download/REPORT.md')}>Full research report <span>MD</span></a></div></section>
-    <details className="photo-credits"><summary>Download the computational results</summary><div className="download-list">{['benchmark_metrics.csv', 'scenario_comparison.csv', 'pareto_options.csv', 'weight_sensitivity.csv'].map(name => <a key={name} href={apiUrl(`download/${name}`)}>{name.replaceAll('_', ' ')} <span>CSV</span></a>)}</div></details>
+    <section className="pilot-section"><div><p className="eyebrow">The next step is in the kitchen</p><h2>A taste pilot.<br /><em>Not a taste promise.</em></h2><p>The protocol is ready; the physical pilot is pending. Blind flavour-similarity and liking ratings should be collected separately.</p></div><div className="download-list"><a download="taste_pilot_protocol.md" href={apiUrl('download/taste_pilot_protocol.md')}>Taste pilot protocol <span>MD</span></a><a download="taste_ratings_template.csv" href={apiUrl('download/taste_ratings_template.csv')}>Rating sheet <span>CSV</span></a><a download="REPORT.md" href={apiUrl('download/REPORT.md')}>Full research report <span>MD</span></a></div></section>
+    <details className="photo-credits"><summary>Download the computational results</summary><div className="download-list">{['benchmark_metrics.csv', 'scenario_comparison.csv', 'pareto_options.csv', 'weight_sensitivity.csv'].map(name => <a key={name} download={name} href={apiUrl(`download/${name}`)}>{name.replaceAll('_', ' ')} <span>CSV</span></a>)}</div></details>
   </>;
 }
 
 function App() {
-  const [page, setPage] = useState(() => routeFromPath(location.pathname));
+  const [page, setPage] = useState(() => currentPath());
   const [catalogue, setCatalogue] = useState(null);
   const [research, setResearch] = useState(null);
   const [saved, setSaved] = useState(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const pageRef = useRef(null);
-  function navigate(path) { if (path !== page) { history.pushState({}, '', path); setPage(path); window.scrollTo(0, 0); } }
-  useEffect(() => { const back = () => { setPage(routeFromPath(location.pathname)); window.scrollTo(0, 0); }; window.addEventListener('popstate', back); return () => window.removeEventListener('popstate', back); }, []);
+  function navigate(path) {
+    if(path!==page) {
+      history.pushState({}, '', standalone?'#'+path:path);
+      setPage(path);
+    }
+    window.scrollTo(0,0);
+  }
+  function start(dish) {
+    setSaved({preset:dish.id});
+    navigate('/studio');
+  }
+  useEffect(() => { const back = () => { setPage(currentPath()); window.scrollTo(0, 0); }; window.addEventListener('popstate', back); return () => window.removeEventListener('popstate', back); }, []);
   useEffect(() => { document.title = `${routes[page] || 'Page not found'} · EcoSwap`; setError(''); pageRef.current?.focus({ preventScroll: true }); }, [page]);
   useEffect(() => {
     if (!((page === '/studio' && !catalogue) || (page === '/research' && !research))) return;
@@ -208,7 +229,7 @@ function App() {
     api(page === '/studio' ? 'catalogue' : 'research', { signal: controller.signal }).then(data => { if (page === '/studio') setCatalogue(data); else setResearch(data); }).catch(caught => { if (caught.name !== 'AbortError') setError(caught.name === 'TimeoutError' ? 'The recipe service took too long to respond. Please retry.' : caught.message); });
     return () => controller.abort();
   }, [page, retry, catalogue, research]);
-  return <><a className="skip-link" href="#main">Skip to content</a><Header page={page} navigate={navigate} />{page === '/' ? <Home navigate={navigate} /> : <><main id="main" className="page-shell" ref={pageRef} tabIndex="-1">
+  return <><a className="skip-link" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus()}}>Skip to content</a><Header page={page} navigate={navigate} />{page === '/' ? <><Showcase navigate={navigate} start={start}/><Footer navigate={navigate}/></> : <><main id="main" key={page} className="page-shell" ref={pageRef} tabIndex="-1">
     {page === '/studio' ? catalogue ? <Studio catalogue={catalogue} saved={saved} onSave={setSaved} /> : error ? <ErrorBox message={error} retry={() => setRetry(retry + 1)} /> : <Loading /> : page === '/how-it-works' ? <About navigate={navigate} /> : page === '/research' ? research ? <Research data={research} /> : error ? <ErrorBox message={error} retry={() => setRetry(retry + 1)} /> : <Loading label="Opening the research" /> : <PageIntro eyebrow="Page not found" title="Let’s get back to the table."><Link to="/" navigate={navigate}>Go home</Link></PageIntro>}
     </main><Footer navigate={navigate} /></>}</>;
 }
