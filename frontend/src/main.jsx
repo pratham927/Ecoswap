@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, apiUrl } from './api.js';
-import { routes, routeFromPath, normalizeUpload, recipeCoverage, makeDraft, changeSource, changeIngredient, ingredientComparison } from './helpers.mjs';
+import { routes, routeFromPath } from './helpers.mjs';
 import { Showcase, Mark, Arrow, dishes } from './Showcase.jsx';
 import './styles.css';
 import './showcase.css';
+import Studio from './Studio.jsx';
 
 function Leaf({ className = '' }) {
   return <svg className={className} viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M8 26C7 11 21 6 33 8c1 16-7 25-20 22M10 31l17-17" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>;
@@ -48,10 +49,6 @@ function Loading({ label = 'Loading the recipe studio' }) {
 function ErrorBox({ message, retry }) {
   return <div className="error-box" role="alert"><strong>We couldn’t complete that.</strong><p>{message}</p>{retry && <button className="button green" onClick={retry}>Try again</button>}</div>;
 }
-function saveJson(value, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 const format = (value, digits = 3) => Number(value).toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
 function Count({value, digits=1}){
@@ -70,110 +67,6 @@ function Count({value, digits=1}){
   },[value,digits]);
   return <span ref={ref}>{format(value,digits)}</span>
 }
-function Preview({draft, coverage, catalogue}){
-  const featured=dishes.find(d=>d.id===draft.recipe.id);
-  const rows=coverage.matched.map(row=>({...row, amount:row.grams*catalogue.ingredients[row.id].factor/1000})).sort((a,b)=>b.amount-a.amount);
-  const total=rows.reduce((n,r)=>n+r.amount,0);
-  return <div className="preview" key={draft.recipe.id}>
-    <div className="dish-preview">{featured?<img src={featured.image} alt=""/>:<Mark/>}
-    <div className="preview-text"><div className="kicker"><i/>Original recipe</div><h2>{draft.recipe.name}</h2>
-    <p>{draft.recipe.servings} servings · {draft.recipe.ingredients.length} ingredients</p></div>
-    </div>
-    {rows.length>0&&<><h3>Estimated footprint <span>{format(total)} kg CO₂e</span></h3>
-    {coverage.unsupported.length>0 && <p>{coverage.label}</p>}
-    {rows.slice(0,5).map(row=><div className="meter" key={row.id}>{catalogue.ingredients[row.id].name}<strong>{format(row.amount)} kg</strong><i><b style={{transform:'scaleX('+(total?row.amount/total:0)+')'}}/></i></div>)}
-    <button type="submit" form="recipe-controls" className="button green">Explore replacements <Arrow angle={-45}/></button></>}
-  </div>
-}
-function Studio({ catalogue, saved, onSave }) {
-  const [draft, setDraft] = useState(() => saved?.draft || makeDraft(catalogue.recipes.find(r=>r.id===saved?.preset) || catalogue.recipes[0]));
-  const [result, setResult] = useState(saved?.result || null);
-  const [choice, setChoice] = useState(saved?.choice || 0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const abort = useRef(null);
-  const resultsHeading = useRef(null);
-  useEffect(() => { onSave({ draft, result, choice }); }, [draft, result, choice, onSave]);
-  useEffect(() => () => abort.current?.abort(), []);
-  const source = draft.recipe.ingredients.find(row => row.id === draft.source);
-  const sourceInfo = Object.hasOwn(catalogue.ingredients,draft.source) ? catalogue.ingredients[draft.source] : null;
-  const coverage = recipeCoverage(draft.recipe, catalogue.ingredients);
-  const roles = sourceInfo ? [...new Set([source.role, ...sourceInfo.roles])] : [];
-  const change = updated => { abort.current?.abort(); setBusy(false); setDraft(updated); setResult(null); setChoice(0); setError(''); };
-  async function calculate(event) {
-    event.preventDefault(); if (!coverage.matched.length) return; abort.current?.abort();
-    const controller = new AbortController(); abort.current = controller;
-    setBusy(true); setError('');
-    try {
-      const data = await api('options', { body: draft, signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setResult(data); setChoice(0); requestAnimationFrame(() => {
-        const heading=resultsHeading.current;
-        heading?.focus({ preventScroll: true });
-        heading?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-      });
-    } catch (caught) { if (!controller.signal.aborted && caught.name !== 'AbortError') setError(caught.name === 'TimeoutError' ? 'The recipe service took too long to respond. Please try again.' : caught.message); }
-    finally { if (abort.current === controller) setBusy(false); }
-  }
-  async function upload(event) {
-    const file = event.target.files[0]; event.target.value = '';
-    if (!file) return;
-    try {
-      if (file.size > 256 * 1024) throw new Error('Choose a JSON file smaller than 256 KB.');
-      change(makeDraft({ ...normalizeUpload(JSON.parse(await file.text()), catalogue.ingredients, catalogue.aliases), id: 'custom-upload' }, catalogue.ingredients));
-    } catch (caught) { setError(caught instanceof SyntaxError ? 'This file is not valid JSON.' : caught.message); }
-  }
-  const best = result?.options[choice];
-  return <>
-    <div className="studio-title"><h1>Swap <em>Studio</em></h1><p>Choose an ingredient and compare its alternatives.</p></div>
-    <div className="studio-layout">
-      <form id="recipe-controls" onSubmit={calculate} className="recipe-form">
-        <fieldset disabled={busy}><legend>What’s on the menu?</legend>
-          <label htmlFor="recipe">Your recipe</label><select id="recipe" value={catalogue.recipes.some(r => r.id === draft.recipe.id) ? draft.recipe.id : 'custom'} onChange={e => change(makeDraft(catalogue.recipes.find(r => r.id === e.target.value)))}>
-            {!catalogue.recipes.some(r => r.id === draft.recipe.id) && <option value="custom">{draft.recipe.name} (imported)</option>}
-            {catalogue.recipes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-          <label className="upload-label" htmlFor="upload">Or upload your own recipe <span>JSON</span><input id="upload" type="file" accept=".json,application/json" onChange={upload} /></label>
-          <div className="form-divider" />
-          {draft.recipe.id === 'custom-upload' && <div className="match-report" role="status">
-            <strong>{coverage.matched.length} of {draft.recipe.ingredients.length} ingredients matched</strong>
-            <p>Matched: {coverage.matched.map(row => catalogue.ingredients[row.id].name).join(', ') || 'None'}</p>
-            <p>Unsupported: {coverage.unsupported.map(row => `${row.id} (${row.grams} g)`).join(', ') || 'None'}</p>
-            {coverage.unsupported.length > 0 && coverage.matched.length > 0 && <p>{coverage.label} Unsupported ingredients stay unchanged and are excluded from emissions estimates; their emissions are unknown, not zero.</p>}
-          </div>}
-          {!coverage.matched.length && <p role="status">No ingredients matched. Swap analysis is unavailable. Upload a recipe with at least one supported ingredient.</p>}
-          {sourceInfo && <>
-          <label htmlFor="ingredient">Ingredient to replace</label><select id="ingredient" value={draft.source} onChange={e => change(changeSource(draft, e.target.value))}>{coverage.matched.map(row => <option key={row.id} value={row.id}>{catalogue.ingredients[row.id].name}</option>)}</select>
-          <div className="form-pair"><div><label htmlFor="grams">Amount (g)</label><input id="grams" type="number" min="0.001" max="100000" step="any" required value={source.grams} onChange={e => change(changeIngredient(draft, 'grams', e.target.value === '' ? '' : Number(e.target.value)))} /></div><div><label htmlFor="role">Cooking role</label><select id="role" value={source.role} onChange={e => change(changeIngredient(draft, 'role', e.target.value))}>{roles.map(role => <option key={role} value={role}>{role}</option>)}</select></div></div>
-          <p className="field-hint">Food state: {sourceInfo.food_state}. Match your amount to this state.</p></>}
-          <label htmlFor="priority" className="range-label">Carbon priority <output>{Math.round(draft.alpha * 100)}%</output></label><input id="priority" type="range" min="0" max="1" step=".05" value={draft.alpha} onChange={e => change({ ...draft, alpha: Number(e.target.value) })} /><div className="range-ends"><span>Less change</span><span>Lower carbon</span></div>
-          <label htmlFor="cap">Maximum replacement</label><select id="cap" value={draft.max_fraction} onChange={e => change({ ...draft, max_fraction: Number(e.target.value) })}>{[0, .25, .5, .75, 1].map(value => <option key={value} value={value}>{value * 100}%</option>)}</select>
-          <details className="exclusions"><summary>Exclude ingredients <span>{draft.exclude.length ? `(${draft.exclude.length})` : '(optional)'}</span></summary><div className="exclusion-list">{Object.entries(catalogue.ingredients).map(([id, ingredient]) => <label key={id}><input type="checkbox" checked={draft.exclude.includes(id)} onChange={e => change({ ...draft, exclude: e.target.checked ? [...draft.exclude, id] : draft.exclude.filter(x => x !== id) })} />{ingredient.name}</label>)}</div><p className="field-hint">Only suggestions are excluded. Existing ingredients remain; this is not an allergen safety check.</p></details>
-          <button className="button green full" type="submit" disabled={!coverage.matched.length}>{busy ? 'Finding your swaps…' : 'Explore replacements'}</button>
-        </fieldset>
-        <details className="import-help"><summary>Custom recipe format</summary><p>Use canonical IDs or recognized aliases for matching. Unsupported ingredients are retained unchanged. Grains and legumes use cooked weights.</p><button type="button" className="text-button" onClick={() => saveJson(catalogue.recipes[0], 'ecoswap-recipe-template.json')}>Download example JSON</button><button type="button" className="text-button" onClick={() => saveJson(catalogue.ingredients, 'ecoswap-ingredient-ids.json')}>Download ingredient IDs</button></details>
-      </form>
-      <section className="studio-results" aria-label="Replacement results" aria-busy={busy}>
-        {error && <ErrorBox message={error} />}
-        {busy ? <Loading label="Considering your ingredients" /> : !best ? <Preview draft={draft} coverage={coverage} catalogue={catalogue}/> : <>
-          <div className="result-heading"><p className="eyebrow">Your recipe, reconsidered</p><h2 tabIndex="-1" ref={resultsHeading}>{result.recipe.name}</h2><p>{result.recipe.servings} servings · {result.recipe.ingredients.length} ingredients</p></div>
-          {result.message && <p className="coverage-notice no-alternative" role="status"><strong>{result.message}</strong></p>}
-          {result.coverage?.partial && <p className="coverage-notice" role="status"><strong>{result.coverage.label}</strong></p>}
-          <label htmlFor="alternative">Recommended option first — explore alternatives</label><select id="alternative" value={choice} onChange={e => setChoice(Number(e.target.value))}>{result.options.map((option, index) => <option key={`${option.target}-${option.fraction}`} value={index}>{option.target_name} · {option.fraction * 100}% replacement · {option.recipe_reduction_pct.toFixed(1)}% reduction{result.coverage?.partial ? ` — ${result.coverage.label}` : ''}</option>)}</select>
-          <div key={choice} className="impact-panel" aria-label={result.coverage?.label || 'Recipe carbon comparison'}><div className="impact-total"><span>Estimated {result.coverage?.partial ? 'matched-ingredient' : 'recipe'} reduction</span><strong><Count value={best.recipe_reduction_pct}/><small>%</small></strong><p>{format(best.saved_kg_co2e)} kg CO₂e saved</p></div><div className="impact-comparison"><div><span>Original</span><strong>{format(best.before)} <small>kg CO₂e</small></strong><div className="impact-track"><i style={{ width: '100%' }} /></div></div><div><span>Adapted</span><strong>{format(best.after)} <small>kg CO₂e</small></strong><div className="impact-track adapted"><i style={{ width: `${best.before ? best.after / best.before * 100 : 0}%` }} /></div></div><p>Per serving: {format(result.original.per_serving_kg_co2e)} → {format(best.footprint.per_serving_kg_co2e)} kg CO₂e</p>{result.coverage?.partial && <p className="impact-coverage">{result.coverage.label} Unsupported ingredients are excluded; their emissions are unknown, not zero.</p>}</div></div>
-          <div className="swap-note"><Leaf /><p>{best.fraction ? best.note : 'Keeping the original is a valid choice. Your preferences or the available evidence may rule out a suitable swap.'}</p></div>
-          <div className="section-heading"><h3>Your selected adaptation</h3><button className="text-button" onClick={() => saveJson(best.recipe, 'adapted-recipe.json')}>Download recipe</button></div>
-          <div className="table-scroll"><table><caption className="sr-only">Original and adapted ingredient quantities in grams</caption><thead><tr><th>Ingredient</th><th>Original</th><th>Adapted</th></tr></thead><tbody>{ingredientComparison(result.recipe, best.recipe, catalogue.ingredients).map(row => <tr key={row.id} className={row.before !== row.after ? 'changed' : ''}><th scope="row">{row.name}<small>{row.state || 'Unsupported — preserved, excluded from carbon estimates'}</small></th><td>{format(row.before, 1)} g</td><td>{format(row.after, 1)} g</td></tr>)}</tbody></table></div>
-          <details className="evidence"><summary>Why this suggestion?</summary><p>{best.train_count} observed training substitutions. Evidence score: {best.evidence_score.toFixed(3)}.</p><p>Compound overlap: {best.chemical_similarity === null ? 'Not available' : `${best.chemical_similarity.toFixed(3)} Jaccard`}. Coverage: {best.chemical_coverage}.</p><p>The evidence score is not a taste probability. Savings under an illustrative ±20% factor stress test: {format(best.sensitivity.low)}–{format(best.sensitivity.high)} kg CO₂e. This is not a confidence interval.</p></details>
-          <details className="evidence"><summary>Original carbon contributions</summary>{result.coverage?.partial && <p>{result.coverage.label}</p>}<div className="contributions">{[...result.original.contributions].sort((a, b) => b.kg_co2e - a.kg_co2e).map(row => <div key={row.id}><span>{row.name}</span><div className="contribution-track"><i style={{ width: `${row.kg_co2e / result.original.total_kg_co2e * 100}%` }} /></div><span>{format(row.kg_co2e)} kg</span></div>)}</div></details>
-          <details className="evidence"><summary>All options & Pareto frontier</summary>{result.coverage?.partial && <p>{result.coverage.label}</p>}<div className="table-scroll"><table><thead><tr><th>Alternative</th><th>Replace</th><th>Reduction</th><th>Objective</th><th>Pareto</th></tr></thead><tbody>{result.options.map(option => <tr key={`${option.target}-${option.fraction}`}><th>{option.target_name}</th><td>{option.fraction * 100}%</td><td>{option.recipe_reduction_pct.toFixed(1)}%</td><td>{option.objective.toFixed(3)}</td><td>{option.pareto ? 'Yes' : 'No'}</td></tr>)}</tbody></table></div></details>
-          <p className="small-note">Ingredient-level screening estimates using French-average factors. Cooking, texture, nutrition and taste need separate assessment.</p>
-        </>}
-      </section>
-    </div>
-  </>;
-}
-
 function About({ navigate }) {
   return <>
     <PageIntro eyebrow="How it works" title={<>Inside <em>EcoSwap.</em></>}>What happens to a recipe’s carbon footprint when you change just one ingredient?</PageIntro>
@@ -229,7 +122,7 @@ function App() {
     api(page === '/studio' ? 'catalogue' : 'research', { signal: controller.signal }).then(data => { if (page === '/studio') setCatalogue(data); else setResearch(data); }).catch(caught => { if (caught.name !== 'AbortError') setError(caught.name === 'TimeoutError' ? 'The recipe service took too long to respond. Please retry.' : caught.message); });
     return () => controller.abort();
   }, [page, retry, catalogue, research]);
-  return <><a className="skip-link" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus()}}>Skip to content</a><Header page={page} navigate={navigate} />{page === '/' ? <><Showcase navigate={navigate} start={start}/><Footer navigate={navigate}/></> : <><main id="main" key={page} className="page-shell" ref={pageRef} tabIndex="-1">
+  return <><a className="skip-link" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus()}}>Skip to content</a><Header page={page} navigate={navigate} />{page === '/' ? <><Showcase navigate={navigate} start={start}/><Footer navigate={navigate}/></> : <><main id="main" key={page} className={page==='/studio'&&catalogue?'studio-shell':'page-shell'} ref={pageRef} tabIndex="-1">
     {page === '/studio' ? catalogue ? <Studio catalogue={catalogue} saved={saved} onSave={setSaved} /> : error ? <ErrorBox message={error} retry={() => setRetry(retry + 1)} /> : <Loading /> : page === '/how-it-works' ? <About navigate={navigate} /> : page === '/research' ? research ? <Research data={research} /> : error ? <ErrorBox message={error} retry={() => setRetry(retry + 1)} /> : <Loading label="Opening the research" /> : <PageIntro eyebrow="Page not found" title="Let’s get back to the table."><Link to="/" navigate={navigate}>Go home</Link></PageIntro>}
     </main><Footer navigate={navigate} /></>}</>;
 }
